@@ -1,6 +1,7 @@
 const cors = require("cors");
 const dotenv = require("dotenv");
 const express = require("express");
+const morgin = require("morgan");
 
 const app = express();
 dotenv.config();
@@ -9,6 +10,7 @@ app.use(cors());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 
+app.use(morgin("dev"));
 const userRouter = require("./router/user");
 const productRouter = require("./router/product");
 const checkoutRouter = require("./router/order");
