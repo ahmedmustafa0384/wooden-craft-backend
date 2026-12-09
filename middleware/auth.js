@@ -1,60 +1,32 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../module/user');
+const { ApiError } = require('./errorHandler');
 
-const getToken = (req) => {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-        return authHeader.split(' ')[1];
-    }
-    console.log(req.headers.authorization)
-    return null;
-};
+const authenticate = (adminOnly = false) => async (req, res, next) => {
+    const authorization = req.headers.authorization || '';
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : null;
+    if (!token) return next(new ApiError(401, 'Authorization token required', 'UNAUTHENTICATED'));
 
-const isAuth = async (req, res, next) => {
-    const token = getToken(req);
-    if (!token) {
-        return res.status(401).json({ message: 'Authorization token required' });
-    }
+    let decoded;
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (!decoded || !decoded.id) {
-            return res.status(401).json({ message: 'Invalid token' });
-        }
-        const user = await User.findById(decoded.id);
-        if (!user) {
-            return res.status(404).json({ message: 'User not found' });
-        }
-        req.user = user;
-        next();
-    } catch (error) {
-        console.error('Token verification error:', error);
-        return res.status(401).json({ message: 'Invalid or expired token' });
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch {
+        return next(new ApiError(401, 'Invalid or expired token', 'UNAUTHENTICATED'));
     }
-};
+    if (!decoded?.id || !mongoose.Types.ObjectId.isValid(decoded.id)) {
+        return next(new ApiError(401, 'Invalid or expired token', 'UNAUTHENTICATED'));
+    }
 
-const isAdmin = async (req, res, next) => {
-    const token = getToken(req);
-    if (!token) {
-        return res.status(401).json({ message: 'Authorization token required' });
-    }
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (!decoded || !decoded.id) {
-            return res.status(401).json({ message: 'Invalid token' });
-        }
         const user = await User.findById(decoded.id);
-        if (!user) {
-            return res.status(404).json({ message: 'User not found' });
-        }
-        if (user.role !== 'admin') {
-            return res.status(403).json({ message: 'Access denied, admin only' });
-        }
+        if (!user) return next(new ApiError(401, 'Invalid or expired token', 'UNAUTHENTICATED'));
+        if (adminOnly && user.role !== 'admin') return next(new ApiError(403, 'Admin access required', 'FORBIDDEN'));
         req.user = user;
-        next();
+        return next();
     } catch (error) {
-        console.error('Token verification error:', error);
-        return res.status(401).json({ message: 'Invalid or expired token' });
+        return next(error);
     }
 };
 
-module.exports = { isAuth, isAdmin };
+module.exports = { isAuth: authenticate(false), isAdmin: authenticate(true) };

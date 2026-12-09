@@ -1,14 +1,13 @@
 const Category = require("../module/category");
+const { ApiError } = require("../middleware/errorHandler");
 
-const createCategory = async (req, res) => {
+const createCategory = async (req, res, next) => {
   try {
-    const { name } = req.body;
-    if (!name)
-      return res.status(400).json({ message: "Category name is required" });
+    const name = req.body.name.trim();
 
     const existingCategory = await Category.findOne({ name });
     if (existingCategory) {
-      return res.status(400).json({ message: "Category already exists" });
+      throw new ApiError(409, "Category already exists", "DUPLICATE_RESOURCE");
     }
 
     const category = await Category.create({ name });
@@ -16,33 +15,47 @@ const createCategory = async (req, res) => {
       .status(201)
       .json({ message: "Category created successfully", category });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return next(error);
   }
 };
 
-const getAllCategories = async (req, res) => {
+const getAllCategories = async (req, res, next) => {
   try {
     const categories = await Category.find().sort({ name: 1 });
     res.status(200).json({ categories });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return next(error);
   }
 };
 
-const deleteCategory = async (req, res) => {
+const editCategory = async (req, res, next) => {
+  try {
+    const category = await Category.findByIdAndUpdate(
+      req.params.id,
+      { name: req.body.name.trim() },
+      { new: true, runValidators: true }
+    );
+    if (!category) throw new ApiError(404, "Category not found", "NOT_FOUND");
+    return res.status(200).json({ message: "Category updated successfully", category });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const deleteCategory = async (req, res, next) => {
   const { id } = req.params;
   try {
     const category = await Category.findByIdAndDelete(id);
-    if (!category)
-      return res.status(404).json({ message: "Category not found" });
+    if (!category) throw new ApiError(404, "Category not found", "NOT_FOUND");
     res.status(200).json({ message: "Category deleted successfully" });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return next(error);
   }
 };
 
 module.exports = {
   createCategory,
   getAllCategories,
+  editCategory,
   deleteCategory,
 };

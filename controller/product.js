@@ -1,177 +1,154 @@
 const Product = require("../module/product");
 const Category = require("../module/category");
+const { ApiError } = require("../middleware/errorHandler");
 const {
   uploudImgage,
   deleteImage,
-  getImage,
   updateImage,
 } = require("../middleware/cloudinary");
 
-const getAllProducts = async (req, res) => {
+const getAllProducts = async (req, res, next) => {
   try {
-    const { search, category, sort } = req.query;
-    let query = {};
+    const page = Number(req.query.page || 1);
+    const limit = Number(req.query.limit || 12);
+    const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+    const { category, sort } = req.query;
+    const query = {};
 
-    if (search) {
-      query.$or = [
-        { title: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
-      ];
-    }
+    if (search) query.$text = { $search: search };
+    if (category) query.category = category;
 
-    if (category) {
-      query.category = category;
-    }
+    const sortSpec = sort === "price_asc"
+      ? { price: 1, _id: 1 }
+      : sort === "price_desc"
+        ? { price: -1, _id: 1 }
+        : { createdAt: -1, _id: -1 };
+    const [products, totalProducts] = await Promise.all([
+      Product.find(query).populate("category").sort(sortSpec).skip((page - 1) * limit).limit(limit),
+      Product.countDocuments(query),
+    ]);
 
-    let productQuery = Product.find(query).populate("category");
-
-    if (sort === "price_asc") {
-      productQuery = productQuery.sort({ price: 1 });
-    } else if (sort === "price_desc") {
-      productQuery = productQuery.sort({ price: -1 });
-    } else {
-      productQuery = productQuery.sort({ createdAt: -1 });
-    }
-
-    const products = await productQuery;
-
-    res.status(200).json({ totalProduct: products.length, products: products });
+    return res.status(200).json({
+      page,
+      limit,
+      totalPages: Math.ceil(totalProducts / limit),
+      totalProducts,
+      totalProduct: totalProducts,
+      products,
+    });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({ error: error.message });
+    return next(error);
   }
 };
-const getById = async (req, res) => {
-  const { id } = req.params;
+
+const getById = async (req, res, next) => {
   try {
-    const product = await Product.findById(id).populate("category");
-    if (!product) throw new Error("Product not found");
-    res.status(200).json({ product });
+    const product = await Product.findById(req.params.id).populate("category");
+    if (!product) throw new ApiError(404, "Product not found", "NOT_FOUND");
+    return res.status(200).json({ product });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    return next(error);
   }
 };
-const editeProduct = async (req, res) => {
-  const { id } = req.params;
-  const { title, description, price, image, category } = req.body;
+
+const createProduct = async (req, res, next) => {
   try {
-    let product = await Product.findById(id);
-    if (!product) throw new Error("Product not found");
-
-    let imageUrl = product.image;
-
-    if (req.file) {
-      const cloudinaryResult = await updateImage(req.file, product.imgid);
-      if (!cloudinaryResult.secure_url) {
-        return res.status(400).json({ error: "Image upload failed" });
-      }
-      imageUrl = cloudinaryResult.secure_url;
-    }
-
-    // If category is being updated, verify it exists
-    if (category) {
-      const categoryExists = await Category.findById(category);
-      if (!categoryExists)
-        return res.status(400).json({ error: "Invalid category ID" });
-    }
-
-    product = await Product.findByIdAndUpdate(
-      id,
-      { title, description, price, image: imageUrl, category },
-      { new: true },
-    ).populate("category");
-
-    res.status(200).json({ product });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-};
-const deleteProduct = async (req, res) => {
-  const { id } = req.params;
-  try {
-    if (!id) throw new Error("Product ID is required");
-    const product = await Product.findById(id);
-    if (!product) throw new Error("Product not found");
-    try {
-      const deleteResult = await deleteImage(product.imgid);
-    } catch (error) {
-      res
-        .status(400)
-        .json({ massage: "error on delete img", error: error.message });
-    }
-    const ProductDelete = await Product.findByIdAndDelete(id);
-    res.status(200).json({ massage: "product deleted successful" });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-};
-const createProduct = async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({ error: "Image file is required" });
-    }
-
-    const { title, description, price, category, stockQuantity, delivery } =
-      req.body;
-
-    // Validate category
+    const { title, description, price, category, stockQuantity, delivery } = req.body;
     const categoryExists = await Category.findById(category);
-    if (!categoryExists) {
-      return res.status(400).json({ error: "Invalid category ID selected" });
-    }
+    if (!categoryExists) throw new ApiError(400, "Invalid category ID", "VALIDATION_ERROR");
 
-    console.log("Received product data:", req.body);
     const cloudinaryResult = await uploudImgage(req.file);
-    console.log(cloudinaryResult);
-    if (!cloudinaryResult.secure_url) {
-      return res.status(400).json({ error: "Image upload failed" });
+    if (!cloudinaryResult?.secure_url || !cloudinaryResult?.public_id) {
+      throw new ApiError(502, "Image upload failed", "IMAGE_UPLOAD_FAILED");
     }
     const product = await Product.create({
-      title,
-      description,
-      price,
+      title: title.trim(),
+      description: description.trim(),
+      price: Number(price),
       category,
-      stockQuantity,
-      delivery,
+      stockQuantity: Number(stockQuantity),
+      delivery: delivery.trim(),
       image: cloudinaryResult.secure_url,
       imgid: cloudinaryResult.public_id,
     });
-
-    res.status(200).json({ product });
+    return res.status(201).json({ product });
   } catch (error) {
-    res.status(400).json({
-      error: error.message,
-      details:
-        "Check if all required fields are provided and image upload is successful",
-    });
-    console.log(error);
+    return next(error);
   }
 };
-const updateProductRating = async (req, res) => {
-  const { id } = req.params;
-  const { rating } = req.body;
 
+const editeProduct = async (req, res, next) => {
   try {
-    const product = await Product.findById(id);
-    if (!product) throw new Error("Product not found");
+    const product = await Product.findById(req.params.id);
+    if (!product) throw new ApiError(404, "Product not found", "NOT_FOUND");
 
-    const newRatingCount = product.ratingCount + 1;
-    const newRating =
-      (product.rating * product.ratingCount + rating) / newRatingCount;
+    const updates = {};
+    for (const field of ["title", "description", "delivery"]) {
+      if (req.body[field] !== undefined) updates[field] = req.body[field].trim();
+    }
+    for (const field of ["price", "stockQuantity"]) {
+      if (req.body[field] !== undefined) updates[field] = Number(req.body[field]);
+    }
+    if (req.body.category !== undefined) {
+      const categoryExists = await Category.findById(req.body.category);
+      if (!categoryExists) throw new ApiError(400, "Invalid category ID", "VALIDATION_ERROR");
+      updates.category = req.body.category;
+    }
+    if (req.file) {
+      const cloudinaryResult = await updateImage(req.file, product.imgid);
+      if (!cloudinaryResult?.secure_url) throw new ApiError(502, "Image upload failed", "IMAGE_UPLOAD_FAILED");
+      updates.image = cloudinaryResult.secure_url;
+      if (cloudinaryResult.public_id) updates.imgid = cloudinaryResult.public_id;
+    }
+    if (!Object.keys(updates).length) throw new ApiError(400, "No product fields provided", "VALIDATION_ERROR");
 
     const updatedProduct = await Product.findByIdAndUpdate(
-      id,
-      {
-        rating: Number(newRating.toFixed(1)),
-        ratingCount: newRatingCount,
-      },
+      req.params.id,
+      { $set: updates },
+      { new: true, runValidators: true },
+    ).populate("category");
+    return res.status(200).json({ product: updatedProduct });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const deleteProduct = async (req, res, next) => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) throw new ApiError(404, "Product not found", "NOT_FOUND");
+    if (product.imgid) await deleteImage(product.imgid);
+    await Product.findByIdAndDelete(req.params.id);
+    return res.status(200).json({ message: "Product deleted successfully" });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const updateProductRating = async (req, res, next) => {
+  try {
+    const rating = Number(req.body.rating);
+    const updatedProduct = await Product.findByIdAndUpdate(
+      req.params.id,
+      [{
+        $set: {
+          rating: {
+            $round: [{
+              $divide: [
+                { $add: [{ $multiply: [{ $ifNull: ["$rating", 0] }, { $ifNull: ["$ratingCount", 0] }] }, rating] },
+                { $add: [{ $ifNull: ["$ratingCount", 0] }, 1] },
+              ],
+            }, 1],
+          },
+          ratingCount: { $add: [{ $ifNull: ["$ratingCount", 0] }, 1] },
+        },
+      }],
       { new: true },
     );
-
-    res.status(200).json({ product: updatedProduct });
+    if (!updatedProduct) throw new ApiError(404, "Product not found", "NOT_FOUND");
+    return res.status(200).json({ product: updatedProduct });
   } catch (error) {
-    res.status(400).json({ error: error.message });
-    console.log(error);
+    return next(error);
   }
 };
 

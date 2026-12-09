@@ -3,18 +3,15 @@ const { cloudinary } = require("../db/cloudinaryCongfige");
 // uploud image  to  cloudinary
 const uploudImgage = async (file) => {
     try {
-        console.log("Uploading image to Cloudinary:");
         if (!file) throw new Error("No file provided");
-        console.log("File details:")
         const result = await cloudinary.uploader.upload(file.path, {
             folder: "woodenCraft",
             use_filename: true,
         });
-        console.log("Image uploaded to Cloudinary:", result);
         return result;
-    } catch (error) {
-        console.error("Error uploading image to Cloudinary:", error);
-        throw new Error("Image upload failed: " + error.message);
+    } catch {
+        console.error("Cloudinary image upload failed");
+        throw new Error("Image upload failed");
     }
 };
 const deleteImage = async (publicId) => {
@@ -22,9 +19,9 @@ const deleteImage = async (publicId) => {
         if (!publicId) throw new Error("No public ID provided");
         const result = await cloudinary.uploader.destroy(publicId);
         return result;
-    } catch (error) {
-        console.error("Error deleting image from Cloudinary:", error);
-        throw new Error("Image deletion failed: " + error.message);
+    } catch {
+        console.error("Cloudinary image deletion failed");
+        throw new Error("Image deletion failed");
     }
 }
 const getImage = async (publicId) => {
@@ -32,9 +29,9 @@ const getImage = async (publicId) => {
         if (!publicId) throw new Error("No public ID provided");
         const result = await cloudinary.api.resource(publicId);
         return result;
-    } catch (error) {
-        console.error("Error retrieving image from Cloudinary:", error);
-        throw new Error("Image retrieval failed: " + error.message);
+    } catch {
+        console.error("Cloudinary image retrieval failed");
+        throw new Error("Image retrieval failed");
     }
 }
 const updateImage = async (file, publicId) => {
@@ -46,9 +43,9 @@ const updateImage = async (file, publicId) => {
             use_filename: true, public_id: publicId,
         });
         return result;
-    } catch (error) {
-        console.error("Error updating image in Cloudinary:", error);
-        throw new Error("Image update failed: " + error.message);
+    } catch {
+        console.error("Cloudinary image update failed");
+        throw new Error("Image update failed");
     }
 }
 module.exports = {

@@ -12,6 +12,19 @@ const orderschema = new mongoose.Schema({
             ref: 'Product',
             required: true
         },
+        name: {
+            type: String,
+            required: true
+        },
+        price: {
+            type: Number,
+            required: true,
+            min: 0
+        },
+        image: {
+            type: String,
+            default: ''
+        },
         quantity: {
             type: Number,
             required: true,
@@ -21,6 +34,50 @@ const orderschema = new mongoose.Schema({
     totalPrice: {
         type: Number,
         required: true
+    },
+    totalAmountMinor: {
+        type: Number,
+        required: true,
+        min: 1
+    },
+    currency: {
+        type: String,
+        required: true,
+        lowercase: true,
+        default: 'egp'
+    },
+    paymentStatus: {
+        type: String,
+        enum: ['creating', 'pending', 'paid', 'failed', 'expired', 'cancelled', 'refunded'],
+        default: 'pending'
+    },
+    paymentAttempt: {
+        type: Number,
+        default: 1,
+        min: 1
+    },
+    paymentAttemptStartedAt: {
+        type: Date,
+        default: Date.now
+    },
+    stripeSessionId: {
+        type: String
+    },
+    stripeCheckoutUrl: {
+        type: String,
+        default: null
+    },
+    paymentIntentId: {
+        type: String,
+        default: null
+    },
+    paidAt: {
+        type: Date,
+        default: null
+    },
+    inventoryReleased: {
+        type: Boolean,
+        default: false
     },
     address: {
         type: String,
@@ -40,10 +97,35 @@ const orderschema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: ['pending', 'completed', 'cancelled'],
+        enum: ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded', 'completed'],
         default: 'pending'
-    }
+    },
+    statusHistory: [{
+        status: {
+            type: String,
+            enum: ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded', 'completed'],
+            required: true
+        },
+        updatedAt: {
+            type: Date,
+            required: true,
+            default: Date.now
+        },
+        updatedBy: {
+            type: String,
+            required: true,
+            default: 'system'
+        },
+        note: {
+            type: String,
+            trim: true,
+            maxlength: 500,
+            default: ''
+        }
+    }]
 },
 { timestamps: true, collection: 'orders' });
+
+orderschema.index({ stripeSessionId: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Order', orderschema);

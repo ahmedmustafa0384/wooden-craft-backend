@@ -1,144 +1,102 @@
-# Store NameBackend
+# Wooden Craft Store API
 
-This is the backend API service for the Store Namee-commerce platform. It provides all necessary endpoints to manage products, users, orders, and other business logic.
+Express/Mongoose API for the Wooden Craft storefront. It serves product discovery, authentication, administration, inventory-aware orders, and Stripe-hosted test checkout.
 
-## Features
+## Repository layout
 
-- RESTful API for product management
-- User authentication and authorization (JWT)
-- Order processing and management
-- Admin dashboard API
-- Image upload and storage (Multer & Cloudinary)
-- Secure password hashing (bcrypt)
+The API and React UI are **separate Git repositories**, not a monorepo or submodule:
 
-## Technologies Used
+- Backend: [wooden-craft-backend](https://github.com/ahmedmustafa0384/wooden-craft-backend)
+- Frontend: [store](https://github.com/ahmedmustafa0384/store)
 
-- Node.js & Express.js
-- MongoDB & Mongoose
-- JWT for authentication
-- Multer for file uploads
-- Cloudinary for image storage
+Cloning the frontend repository alone does not include this API. Clone both repositories side-by-side and configure the frontend API URL.
 
-## Getting Started
+## Requirements and local setup
 
-### Prerequisites
+- Node.js 20 or newer
+- MongoDB running as a replica set (MongoDB Atlas qualifies). Cancellation, refunds, and inventory release use transactions to keep order and stock changes atomic.
+- Cloudinary account for product image uploads
+- Stripe account and test-mode keys for Checkout
 
-- Node.js (v14 or higher)
-- MongoDB (local or cloud)
-- npm or yarn
+```bash
+git clone https://github.com/ahmedmustafa0384/wooden-craft-backend.git
+cd wooden-craft-backend
+npm ci
+```
 
-### Installation
+Copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell) and fill in local MongoDB, JWT, and Cloudinary values. The MongoDB variable is case-sensitive: the server reads `mongoURI`.
 
-1. Clone the repository
+```bash
+npm run dev
+# production-style start
+npm start
+```
 
-   ```bash
-   git clone <repository-url>
-   cd wooden-furniture-backend
-   ```
+The server defaults to `http://localhost:3000` and waits for MongoDB before listening. `FRONTEND_URL` is used for CORS and Stripe return URLs; it accepts a comma-separated origin list for CORS, while Checkout redirects to the first URL.
 
-2. Install dependencies
+## Stripe sandbox
 
-   ```bash
-   npm install
-   # or
-   yarn
-   ```
+Set `STRIPE_SECRET_KEY` to an `sk_test_...` key, `STRIPE_WEBHOOK_SECRET` to the `whsec_...` signing secret, and `STRIPE_CURRENCY` (defaults to `egp`). Live Stripe keys are intentionally rejected. This uses Stripe-hosted Checkout, so card details do not pass through this API and the frontend does not require a publishable key.
 
-3. Set up environment variables  
-   Create a `.env` file in the root directory with the following:
+For local webhook forwarding, configure Stripe to send these events to `POST /webhooks/stripe`:
 
-   ```
-   PORT=5000
-   MONGODB_URI=mongodb://localhost:27017/wooden-craft
-   JWT_SECRET=your_jwt_secret
-   CLOUDINARY_CLOUD_NAME=your_cloud_name
-   CLOUDINARY_API_KEY=your_api_key
-   CLOUDINARY_API_SECRET=your_api_secret
-   ```
+- `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
+- `checkout.session.async_payment_failed`
+- `checkout.session.expired`
 
-4. Start the development server
-   ```bash
-   npm run dev
-   # or
-   yarn dev
-   ```
+The webhook route uses the raw request body and verifies `Stripe-Signature`. Order payment state is updated from signed events, not from the browser redirect. Stripe event IDs are stored uniquely, and order state updates are conditional so redelivery is safe.
 
-The server will start on `http://localhost:5000`
+## API endpoints
 
-## API Documentation
+All paths are relative to the API origin. Protected routes use `Authorization: Bearer <JWT>`; `Admin` routes require the admin role. Errors use `{ "message", "code", "details?" }`.
 
-### Authentication
+| Method | Endpoint | Access | Purpose |
+|---|---|---|---|
+| `POST` | `/users/register` | Public | Register a user |
+| `POST` | `/users/login` | Public | Obtain a JWT |
+| `GET` | `/users` | Admin | List users (without password hashes) |
+| `GET`, `PUT`, `DELETE` | `/users/:id` | Owner or Admin | Read, update, or delete an account |
+| `PUT` | `/users/:id/password` | Owner or Admin | Change password (owner supplies current password) |
+| `GET` | `/products?page=1&limit=12` | Public | Paginated catalog; supports `search`, `category`, `sort` |
+| `GET` | `/products/:id` | Public | Product details |
+| `POST`, `PUT`, `DELETE` | `/products` or `/products/:id` | Admin | Manage products and images |
+| `PATCH` | `/products/:id/rating` | Authenticated | Submit a half-star rating |
+| `GET` | `/categories` | Public | List categories |
+| `POST`, `PUT`, `DELETE` | `/categories` or `/categories/:id` | Admin | Manage categories |
+| `POST` | `/orders` | Authenticated | Create inventory-reserved order and get `checkoutUrl` |
+| `POST` | `/orders/:id/cancel` | Owner or Admin | Cancel a pending order or refund a paid, unprocessed order |
+| `GET` | `/orders/:id/payment-status` | Owner or Admin | Read payment/confirmation state |
+| `POST` | `/orders/:id/checkout-session` | Owner or Admin | Resume an open session or retry failed/expired payment |
+| `GET` | `/orders/user/:userId` | Owner or Admin | Read a user's order history |
+| `GET`, `PUT` | `/orders`, `/orders/:id/status` | Admin | List orders and update fulfillment status |
+| `GET` | `/orders/dashboard` | Admin | Dashboard counts |
+| `POST` | `/webhooks/stripe` | Stripe signature | Process Checkout events (no JWT) |
 
-- `POST /users/register` — Register a new user
-- `POST /users/login` — Login a user
+Order totals and Stripe line items are derived from product records and stored order snapshots. Product stock is reserved with conditional atomic updates. The admin revenue aggregate counts paid orders only.
 
-### Products
+Order states are recorded in `statusHistory`. The fulfillment flow is `pending -> paid -> processing -> shipped -> delivered`; cancellation/refund transitions are restricted by payment and fulfillment state. A background cleanup runs every 15 minutes and expires unpaid reservations older than 30 minutes. Run the example local MongoDB URI against a replica set (for example, initialize a local `rs0`) before exercising cancellation, refunds, or scheduled inventory release.
 
-- `GET /products` — Get all products
-- `GET /products/:id` — Get a specific product
-- `POST /products` — Create a new product (Admin)
-- `PUT /products/:id` — Update a product (Admin)
-- `DELETE /products/:id` — Delete a product (Admin)
+Pending orders reserve stock. Cancelling an unpaid order expires its Checkout Session and releases the reservation. Cancelling a paid order before processing issues an idempotent Stripe refund and releases stock in the same MongoDB transaction. Expired sessions are marked cancelled and stock is returned once using the `inventoryReleased` flag.
 
-### Orders
+## Architecture and security
 
-- `GET /orders` — Get all orders (Admin)
-- `GET /orders/user/:userId` — Get orders for a specific user
-- `POST /orders` — Create a new order
-- `PUT /orders/:id/status` — Update order status (Admin)
+```text
+router/       Express route and middleware composition
+controller/   Thin HTTP request/response adapters
+services/     Order lifecycle, inventory, and Stripe business logic
+jobs/         Scheduled pending-order cleanup
+module/       Mongoose schemas (including order snapshots and Stripe events)
+middleware/   JWT authorization, input validation, uploads, and error handling
+db/           MongoDB and Cloudinary configuration
+```
 
-## Database Schema
+Security controls include owner/admin authorization, server-side validation, centralized non-stack error responses, Helmet, restricted CORS, authentication rate limits, upload MIME/size limits, test-key-only Stripe configuration, signature-verified webhooks, and unique event IDs for webhook idempotency.
 
-### User
+## Tests
 
-- id
-- name
-- email
-- password
-- role (user/admin)
-- createdAt
+```bash
+npm test
+```
 
-### Product
-
-- id
-- title
-- description
-- price
-- images
-- category
-- stockQuantity
-- createdAt
-
-### Order
-
-- id
-- userId
-- products
-- totalPrice
-- address
-- status
-- createdAt
-
-## Deployment
-
-1. Set up environment variables for production
-2. Build the application (if needed)
-   ```bash
-   npm run build
-   ```
-3. Start the production server
-   ```bash
-   npm start
-   ```
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
----
-
-**Happy Coding!**
+The Jest/Supertest suite covers Express authorization, server-side pricing, stock validation, lifecycle transitions, cancellation, and refund idempotency using mocked Mongoose models and a transaction-session stub; it does not require a live MongoDB, Cloudinary, or Stripe account. Transaction-backed cancel/refund/cleanup flows require MongoDB replica-set support. A real sandbox payment and database integration should also be checked in the deployment environment.
